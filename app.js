@@ -1,7 +1,7 @@
 'use strict';
 
 /* ================= Version ================= */
-const APP_VERSION = '2.0.3';
+const APP_VERSION = '2.0.4';
 
 /* ================= Speicher ================= */
 const KEY_STATE = 'zeit.state.v1';
@@ -17,7 +17,7 @@ const TYPES = {
 };
 const SMOKE_MS = 10 * 60000; // feste Raucherpause
 const STATUS_TEXT = {
-  idle: 'Nicht gestartet', work: 'Arbeit läuft', pause: 'Pause läuft', smoke: 'Raucherpause',
+  idle: 'Nicht gestartet', work: 'Arbeit läuft', pause: 'Pause läuft', smoke: 'Raucherpause läuft',
   driver: 'Fahrzeit läuft', wait: 'Wartezeit läuft', ended: 'Arbeitstag abgeschlossen',
 };
 
@@ -33,7 +33,7 @@ function emptyState() {
 
 let state = load(KEY_STATE, null) || emptyState();
 // Übernahme eines laufenden Tages aus der alten Version (Raucherpause mit Timer)
-if (state.status === 'smoke') {
+if (state.status === 'smoke' && state.events.some((e) => e.end == null && e.type === 'smoke')) {
   const o = state.events.find((e) => e.end == null);
   if (o) { o.end = o.start + SMOKE_MS; state.events.push({ id: Math.random().toString(36).slice(2, 10), type: 'work', start: o.end, end: null, reason: '' }); }
   state.status = 'work';
@@ -172,6 +172,17 @@ async function action(title, text, fn, danger) {
 }
 
 function doStart() {
+  // Nach der Raucherpause: Start bestätigt nur, dass die Arbeit weiterläuft.
+  // Die 10 Minuten sind schon fest gebucht, egal wann hier getippt wird.
+  if (state.status === 'smoke') {
+    action('Arbeit fortsetzen?', '', (s) => {
+      if (state.status !== 'smoke') return false;
+      const ev = [...state.events].reverse().find((e) => e.type === 'smoke');
+      if (ev) ev.back = s.t; // nur zur Info in den Daten
+      state.status = 'work';
+    });
+    return;
+  }
   if (state.status !== 'idle') return; // Start nur einmal am Tag
   const name = $('siteInput').value.trim();
   if (!name) {
@@ -203,7 +214,7 @@ const BREAK_TEXT = {
 
 /** Pause / Fahrzeit / Wartezeit beginnen – oder, wenn sie gerade läuft, beenden. */
 function doBreak(type) {
-  if (locked() || state.status === 'idle') return;
+  if (locked() || state.status === 'idle' || state.status === 'smoke') return;
   const ending = state.status === type;
   const [qStart, qEnd, code] = BREAK_TEXT[type];
   action(ending ? qEnd : qStart, ending ? 'Danach läuft wieder die Arbeitszeit.' : '', (s) => {
@@ -215,12 +226,12 @@ function doBreak(type) {
 
 /** Raucherpause: bucht sofort feste 10 Minuten, kein Timer. */
 function doSmoke() {
-  if (locked() || state.status === 'idle' || state.status === 'pause') return;
+  if (state.status !== 'work') return; // nur während der Arbeit
   action('Raucherpause buchen?', '', (s) => {
-    if (locked() || state.status === 'idle' || state.status === 'pause') return false;
+    if (state.status !== 'work') return false;
     mark('R', s);
     state.events.push({ id: uid(), type: 'smoke', start: s.t, end: s.t + SMOKE_MS, reason: '' });
-    toast('Raucherpause gebucht');
+    state.status = 'smoke'; // Anzeige, bis mit Start bestätigt wird – zählt nicht weiter ab
   });
 }
 
@@ -504,15 +515,16 @@ function render() {
   $('plusBtn').disabled = !started || lockedNow;
 
   // Knöpfe
-  $('btnStart').disabled = started; // Start nur einmal am Tag
+  $('btnStart').disabled = started && st !== 'smoke'; // Start einmal am Tag, sonst nur nach Raucherpause
   $('btnStart').classList.toggle('active', st === 'work');
   for (const [id, type, label] of [['btnPause', 'pause', 'Pause'], ['btnDriver', 'driver', 'Fahrzeit'], ['btnWait', 'wait', 'Wartezeit']]) {
     const b = $(id);
-    b.disabled = !started || lockedNow;
+    b.disabled = !started || lockedNow || st === 'smoke';
     b.classList.toggle('active', st === type);
     b.querySelector('span:nth-child(2)').textContent = st === type ? label + ' beenden' : label;
   }
-  $('btnSmoke').disabled = !started || lockedNow || st === 'pause';
+  $('btnSmoke').disabled = st !== 'work';
+  $('btnSmoke').classList.toggle('active', st === 'smoke');
   $('btnEnd').disabled = !started || lockedNow;
   $('btnWaitMic').disabled = lockedNow || !state.events.some((e) => e.type === 'wait');
 
