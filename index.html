@@ -25,6 +25,7 @@
     <symbol id="i-hourglass" viewBox="0 0 24 24"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.2a2 2 0 0 0-.6-1.4L12 12l-4.4 4.4a2 2 0 0 0-.6 1.4V22"/><path d="M7 2v4.2a2 2 0 0 0 .6 1.4L12 12l4.4-4.4a2 2 0 0 0 .6-1.4V2"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5.5" y="5.5" width="13" height="13" rx="2.5" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-share" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></symbol>
     <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 13h6M9 17h6"/></symbol>
@@ -46,32 +47,36 @@
     </div>
     <div class="banner" id="oldBanner" hidden></div>
 
-    <section class="card status" id="statusCard">
-      <div class="status-label" id="statusLabel">Nicht gestartet</div>
-      <div class="status-detail" id="statusDetail">Baustelle eingeben und auf Start tippen.</div>
-      <div class="status-net" id="statusNet"></div>
-    </section>
-
-    <section class="site-row">
+    <section class="site-card-top">
       <label for="siteInput">Baustelle</label>
       <div class="site-input-wrap">
-        <input id="siteInput" list="siteList" autocomplete="off" placeholder="Name der Baustelle" enterkeyhint="done">
+        <input id="siteInput" list="siteList" autocomplete="off" placeholder="Name der Baustelle eingeben" enterkeyhint="done">
         <button id="plusBtn" class="plus" type="button" aria-label="Baustelle wechseln" title="Baustelle wechseln"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
       </div>
       <datalist id="siteList"></datalist>
     </section>
 
-    <section class="grid">
-      <button class="big b-start" id="btnStart" data-type="work"><span class="ico"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg></span><span>Start</span></button>
-      <button class="big b-pause" id="btnPause" data-type="pause"><span class="ico"><svg class="i" aria-hidden="true"><use href="#i-pause"/></svg></span><span>Pause</span></button>
-      <button class="big b-smoke" id="btnSmoke" data-type="smoke"><span class="ico"><svg class="i" aria-hidden="true"><use href="#i-smoke"/></svg></span><span>Raucherpause</span></button>
-      <button class="big b-driver" id="btnDriver" data-type="driver"><span class="ico"><svg class="i" aria-hidden="true"><use href="#i-car"/></svg></span><span>Fahrzeit</span></button>
-      <div class="big-wrap">
-        <button class="big b-wait" id="btnWait" data-type="wait"><span class="ico"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg></span><span>Wartezeit</span></button>
+    <!-- Großer Hauptknopf: zeigt den Zustand, startet den Tag bzw. setzt nach der Raucherpause fort -->
+    <button class="ring s-idle" id="btnStart" type="button">
+      <span class="ring-in">
+        <span class="ring-ico"><svg class="i" aria-hidden="true"><use id="ringIcon" href="#i-play"/></svg></span>
+        <span class="ring-label" id="statusLabel">Start</span>
+        <span class="ring-sub" id="statusDetail"></span>
+      </span>
+    </button>
+    <div id="statusNet" hidden></div>
+
+    <section class="row4">
+      <button class="rb b-pause" id="btnPause" type="button"><span class="ico"><svg class="i" aria-hidden="true"><use href="#i-pause"/></svg></span><span>Pause</span></button>
+      <button class="rb b-smoke" id="btnSmoke" type="button"><span class="ico"><svg class="i" aria-hidden="true"><use href="#i-smoke"/></svg></span><span>Rauchen</span></button>
+      <button class="rb b-driver" id="btnDriver" type="button"><span class="ico"><svg class="i" aria-hidden="true"><use href="#i-car"/></svg></span><span>Fahrzeit</span></button>
+      <div class="rb-wrap">
+        <button class="rb b-wait" id="btnWait" type="button"><span class="ico"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg></span><span>Warten</span></button>
         <button class="mini-mic" id="btnWaitMic" type="button" aria-label="Grund der Wartezeit diktieren"><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg></button>
       </div>
-      <button class="big b-end" id="btnEnd"><span class="ico"><svg class="i" aria-hidden="true"><use href="#i-stop"/></svg></span><span>Ende</span></button>
     </section>
+
+    <button class="endbtn" id="btnEnd" type="button"><svg class="i" aria-hidden="true"><use href="#i-stop"/></svg><span>Feierabend</span></button>
 
     <section class="card done" id="doneCard" hidden>
       <h2>Arbeitstag abgeschlossen</h2>

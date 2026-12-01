@@ -1,7 +1,7 @@
 'use strict';
 
 /* ================= Version ================= */
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.2.0';
 
 /* ================= Speicher ================= */
 const KEY_STATE = 'zeit.state.v1';
@@ -16,9 +16,14 @@ const TYPES = {
   wait:   { label: 'Wartezeit',    color: '#7a4bb0' },
 };
 const SMOKE_MS = 10 * 60000; // feste Raucherpause
+const RING_ICON = { idle: 'play', work: 'play', pause: 'pause', smoke: 'smoke', driver: 'car', wait: 'hourglass', ended: 'check' };
+const RING_SUB = {
+  idle: 'Tippen zum Starten', work: 'seit Arbeitsbeginn', pause: 'Arbeit pausiert', smoke: 'Tippen zum Weiterarbeiten',
+  driver: 'Fahrzeit wird erfasst', wait: 'Wartezeit wird erfasst', ended: 'Stundenzettel ist fertig',
+};
 const STATUS_TEXT = {
-  idle: 'Nicht gestartet', work: 'Arbeit läuft', pause: 'Pause läuft', smoke: 'Raucherpause läuft',
-  driver: 'Fahrzeit läuft', wait: 'Wartezeit läuft', ended: 'Arbeitstag abgeschlossen',
+  idle: 'Start', work: 'Arbeit läuft', pause: 'Pause läuft', smoke: 'Raucherpause',
+  driver: 'Fahrzeit läuft', wait: 'Wartezeit läuft', ended: 'Feierabend',
 };
 
 function load(key, fallback) {
@@ -527,8 +532,7 @@ function render() {
 
   // Knöpfe
   $('btnStart').disabled = started && st !== 'smoke'; // Start einmal am Tag, sonst nur nach Raucherpause
-  $('btnStart').classList.toggle('active', st === 'work');
-  for (const [id, type, label] of [['btnPause', 'pause', 'Pause'], ['btnDriver', 'driver', 'Fahrzeit'], ['btnWait', 'wait', 'Wartezeit']]) {
+  for (const [id, type, label] of [['btnPause', 'pause', 'Pause'], ['btnDriver', 'driver', 'Fahrzeit'], ['btnWait', 'wait', 'Warten']]) {
     const b = $(id);
     b.disabled = !started || lockedNow || st === 'smoke';
     b.classList.toggle('active', st === type);
@@ -609,12 +613,14 @@ function tick() {
   const now = nowMs();
   $('clock').textContent = hm(now);
   const st = state.status;
-  const card = $('statusCard');
-  card.className = 'card status s-' + st;
+  const ring = $('btnStart');
+  ring.classList.remove('s-idle', 's-work', 's-pause', 's-smoke', 's-driver', 's-wait', 's-ended');
+  ring.classList.add('s-' + st);
+  $('ringIcon').setAttribute('href', '#i-' + RING_ICON[st]);
   $('statusLabel').textContent = STATUS_TEXT[st];
   const open = openEvent();
   // Statuskarte zeigt nur, was gerade läuft – keine Zeiten
-  $('statusDetail').textContent = st === 'idle' ? 'Baustelle eingeben und auf Start tippen.' : '';
+  $('statusDetail').textContent = RING_SUB[st];
   $('statusNet').textContent = '';
 }
 
