@@ -1,7 +1,7 @@
 'use strict';
 
 /* ================= Version ================= */
-const APP_VERSION = '2.0.2';
+const APP_VERSION = '2.0.3';
 
 /* ================= Speicher ================= */
 const KEY_STATE = 'zeit.state.v1';
@@ -17,8 +17,8 @@ const TYPES = {
 };
 const SMOKE_MS = 10 * 60000; // feste Raucherpause
 const STATUS_TEXT = {
-  idle: 'Nicht gestartet', work: 'Arbeit läuft', pause: 'Pause', smoke: 'Raucherpause',
-  driver: 'Fahrzeit', wait: 'Wartezeit', ended: 'Arbeitstag abgeschlossen',
+  idle: 'Nicht gestartet', work: 'Arbeit läuft', pause: 'Pause läuft', smoke: 'Raucherpause',
+  driver: 'Fahrzeit läuft', wait: 'Wartezeit läuft', ended: 'Arbeitstag abgeschlossen',
 };
 
 function load(key, fallback) {
@@ -595,16 +595,9 @@ function tick() {
   card.className = 'card status s-' + st;
   $('statusLabel').textContent = STATUS_TEXT[st];
   const open = openEvent();
-  if (st === 'idle') {
-    $('statusDetail').textContent = 'Baustelle eingeben und auf Start tippen.';
-    $('statusNet').textContent = '';
-  } else if (st === 'ended') {
-    $('statusDetail').textContent = hm(state.dayStart) + ' – ' + hm(state.dayEnd) + ' Uhr';
-    $('statusNet').textContent = 'Netto-Arbeitszeit: ' + fmtDur(netMinutes(now));
-  } else {
-    $('statusDetail').textContent = 'seit ' + hm(open.start) + ' Uhr (' + fmtDur(mins(open.start, now)) + ') · Arbeitsbeginn ' + hm(state.dayStart) + ' Uhr';
-    $('statusNet').textContent = 'Arbeitszeit bisher (ohne Pausen): ' + fmtDur(netMinutes(now));
-  }
+  // Statuskarte zeigt nur, was gerade läuft – keine Zeiten
+  $('statusDetail').textContent = st === 'idle' ? 'Baustelle eingeben und auf Start tippen.' : '';
+  $('statusNet').textContent = '';
   if (open) {
     const span = document.querySelector('[data-ev="' + open.id + '"]');
     if (span) span.textContent = hm(open.start) + ' – läuft · ' + fmtDur(mins(open.start, now));
