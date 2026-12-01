@@ -1,7 +1,7 @@
 'use strict';
 
 /* ================= Version ================= */
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.0.1';
 
 /* ================= Speicher ================= */
 const KEY_STATE = 'zeit.state.v1';
@@ -216,11 +216,11 @@ function doBreak(type) {
 /** Raucherpause: bucht sofort feste 10 Minuten, kein Timer. */
 function doSmoke() {
   if (locked() || state.status === 'idle' || state.status === 'pause') return;
-  action('Raucherpause buchen?', 'Es werden 10 Minuten Pause abgezogen.', (s) => {
+  action('Raucherpause buchen?', '', (s) => {
     if (locked() || state.status === 'idle' || state.status === 'pause') return false;
     mark('R', s);
     state.events.push({ id: uid(), type: 'smoke', start: s.t, end: s.t + SMOKE_MS, reason: '' });
-    toast('Raucherpause gebucht (10 Min.)');
+    toast('Raucherpause gebucht');
   });
 }
 
