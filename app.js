@@ -1,5 +1,8 @@
 'use strict';
 
+/* ================= Version ================= */
+const APP_VERSION = '2.0.0';
+
 /* ================= Speicher ================= */
 const KEY_STATE = 'zeit.state.v1';
 const KEY_NAME = 'zeit.name';
@@ -12,6 +15,7 @@ const TYPES = {
   driver: { label: 'Fahrzeit',     color: '#2a6fb8' },
   wait:   { label: 'Wartezeit',    color: '#7a4bb0' },
 };
+const SMOKE_MS = 10 * 60000; // feste Raucherpause
 const STATUS_TEXT = {
   idle: 'Nicht gestartet', work: 'Arbeit läuft', pause: 'Pause', smoke: 'Raucherpause',
   driver: 'Fahrzeit', wait: 'Wartezeit', ended: 'Arbeitstag abgeschlossen',
@@ -28,6 +32,12 @@ function emptyState() {
 }
 
 let state = load(KEY_STATE, null) || emptyState();
+// Übernahme eines laufenden Tages aus der alten Version (Raucherpause mit Timer)
+if (state.status === 'smoke') {
+  const o = state.events.find((e) => e.end == null);
+  if (o) { o.end = o.start + SMOKE_MS; state.events.push({ id: Math.random().toString(36).slice(2, 10), type: 'work', start: o.end, end: null, reason: '' }); }
+  state.status = 'work';
+}
 let employee = load(KEY_NAME, '');
 let knownSites = load(KEY_SITES, []);
 
@@ -45,6 +55,65 @@ function fmtDate(t) {
 }
 function isoDate(t) { const d = new Date(t); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
 function uid() { return Math.random().toString(36).slice(2, 10); }
+
+/* ---------- Rundung ---------- */
+/** Arbeitsbeginn: bis Minute 2 → volle Stunde, sonst auf die nächste Viertelstunde aufrunden. */
+function roundStart(t) {
+  const d = new Date(t); d.setSeconds(0, 0);
+  const m = d.getMinutes();
+  d.setMinutes(m <= 2 ? 0 : Math.ceil(m / 15) * 15); // 60 → nächste volle Stunde
+  return d.getTime();
+}
+/** Feierabend: 0–15 → volle Stunde, 16–45 → halbe Stunde, 46–59 → nächste volle Stunde. */
+function roundEnd(t) {
+  const d = new Date(t); d.setSeconds(0, 0);
+  const m = d.getMinutes();
+  d.setMinutes(m <= 15 ? 0 : m <= 45 ? 30 : 60);
+  return d.getTime();
+}
+
+/* ---------- Uhrzeit aus dem Internet ---------- */
+let clockOffset = 0; // Abweichung Handyuhr → Internetzeit in ms (letzter Abgleich)
+const nowMs = () => Date.now() + clockOffset;
+
+/** Holt version.json am Server: liefert die echte Uhrzeit (Date-Header) und prüft auf Updates. */
+async function fetchServer() {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);
+  try {
+    const sent = Date.now();
+    const res = await fetch('version.json?t=' + sent, { cache: 'no-store', signal: ctrl.signal });
+    const recv = Date.now();
+    const date = Date.parse(res.headers.get('Date') || '');
+    try { const v = await res.clone().json(); if (v && v.version) checkVersion(v.version); } catch (e) { /* egal */ }
+    if (isNaN(date)) return null;
+    return { offset: date + 500 - (sent + recv) / 2 }; // Date-Header hat Sekundengenauigkeit
+  } catch (e) {
+    return null;
+  } finally { clearTimeout(timer); }
+}
+
+/** Zeitstempel für eine Aktion: Internetzeit, ohne Netz die Handyzeit (wird vermerkt). */
+async function stamp() {
+  const s = await fetchServer();
+  if (s) { clockOffset = s.offset; return { t: Date.now() + s.offset, local: false }; }
+  return { t: Date.now(), local: true };
+}
+/** Unauffälliger Vermerk, wenn die Handyuhr benutzt wurde (nur in den Daten / PDF-Eigenschaften). */
+function mark(code, s) {
+  if (!s.local) return;
+  (state.ref = state.ref || []).push(code + hm(s.t).replace(':', ''));
+}
+
+/* ---------- Update-Meldung ---------- */
+function newerVersion(a, b) {
+  const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) { const d = (pa[i] || 0) - (pb[i] || 0); if (d) return d > 0; }
+  return false;
+}
+function checkVersion(remote) {
+  if (newerVersion(remote, APP_VERSION)) $('updBanner').hidden = false;
+}
 
 const isPause = (e) => e.type === 'pause' || e.type === 'smoke';
 const openEvent = () => state.events.find((e) => e.end == null);
@@ -88,76 +157,162 @@ function switchTo(type, t) {
   state.status = type;
 }
 
+/** Jede Aktion: erst bestätigen, dann Uhrzeit holen, dann ausführen. */
+let busy = false;
+async function action(title, text, fn, danger) {
+  if (busy) return;
+  busy = true;
+  try {
+    const ok = await dialog({ title, text, ok: 'Bestätigen', danger });
+    if (!ok) return;
+    const s = await stamp();
+    if (fn(s) === false) return;
+    save(); render();
+  } finally { busy = false; }
+}
+
 function doStart() {
-  if (locked()) return;
-  const t = Date.now();
-  if (state.status === 'idle') {
-    const name = $('siteInput').value.trim();
-    if (!name) {
-      const inp = $('siteInput');
-      inp.classList.remove('shake'); void inp.offsetWidth; inp.classList.add('shake');
-      inp.focus();
-      toast('Bitte zuerst den Namen der Baustelle eingeben.');
-      return;
-    }
+  if (state.status !== 'idle') return; // Start nur einmal am Tag
+  const name = $('siteInput').value.trim();
+  if (!name) {
+    const inp = $('siteInput');
+    inp.classList.remove('shake'); void inp.offsetWidth; inp.classList.add('shake');
+    inp.focus();
+    toast('Bitte zuerst den Namen der Baustelle eingeben.');
+    return;
+  }
+  action('Arbeitsbeginn buchen?', 'Baustelle: ' + name, (s) => {
+    if (state.status !== 'idle') return false;
+    const t = roundStart(s.t);
+    mark('A', s);
+    state.rawStart = s.t;
     state.dayStart = t;
     state.date = isoDate(t);
     state.sites.push({ id: uid(), name, start: t, end: null, desc: '', material: '' });
     rememberSite(name);
     switchTo('work', t);
-  } else if (state.status !== 'work') {
-    switchTo('work', t);
-  }
-  save(); render();
-}
-
-function doBreak(type) {
-  if (locked() || state.status === 'idle' || state.status === type) return;
-  switchTo(type, Date.now());
-  save(); render();
-}
-
-async function doEnd() {
-  if (locked() || state.status === 'idle') return;
-  const t = Date.now();
-  const ok = await dialog({
-    title: 'Wirklich beenden?',
-    text: 'Der Arbeitstag wird um ' + hm(t) + ' Uhr abgeschlossen. Danach lässt sich nichts mehr ändern.',
-    ok: 'Ja, beenden', danger: true,
+    toast('Arbeitsbeginn: ' + hm(t) + ' Uhr');
   });
-  if (!ok) return;
-  const open = openEvent();
-  if (open) open.end = t;
-  const site = currentSite();
-  if (site) site.end = t;
-  state.dayEnd = t;
-  state.status = 'ended';
-  save(); render();
-  $('doneCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+const BREAK_TEXT = {
+  pause: ['Pause beginnen?', 'Pause beenden?', 'P'],
+  driver: ['Fahrzeit beginnen?', 'Fahrzeit beenden?', 'F'],
+  wait: ['Wartezeit beginnen?', 'Wartezeit beenden?', 'W'],
+};
+
+/** Pause / Fahrzeit / Wartezeit beginnen – oder, wenn sie gerade läuft, beenden. */
+function doBreak(type) {
+  if (locked() || state.status === 'idle') return;
+  const ending = state.status === type;
+  const [qStart, qEnd, code] = BREAK_TEXT[type];
+  action(ending ? qEnd : qStart, ending ? 'Danach läuft wieder die Arbeitszeit.' : '', (s) => {
+    if (locked() || state.status === 'idle') return false;
+    if (state.status === type) { mark('Z', s); switchTo('work', s.t); }
+    else { mark(code, s); switchTo(type, s.t); }
+  });
+}
+
+/** Raucherpause: bucht sofort feste 10 Minuten, kein Timer. */
+function doSmoke() {
+  if (locked() || state.status === 'idle' || state.status === 'pause') return;
+  action('Raucherpause buchen?', 'Es werden 10 Minuten Pause abgezogen.', (s) => {
+    if (locked() || state.status === 'idle' || state.status === 'pause') return false;
+    mark('R', s);
+    state.events.push({ id: uid(), type: 'smoke', start: s.t, end: s.t + SMOKE_MS, reason: '' });
+    toast('Raucherpause gebucht (10 Min.)');
+  });
+}
+
+function doEnd() {
+  if (locked() || state.status === 'idle') return;
+  action('Wirklich beenden?', 'Der Arbeitstag wird abgeschlossen. Danach lässt sich nichts mehr ändern.', (s) => {
+    if (locked() || state.status === 'idle') return false;
+    mark('E', s);
+    state.rawEnd = s.t;
+    const end = Math.max(roundEnd(s.t), state.dayStart);
+    const open = openEvent();
+    if (open) open.end = end;
+    state.dayEnd = end;
+    finalizeDay();
+    state.status = 'ended';
+    setTimeout(() => $('doneCard').scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+  }, true);
+}
+
+/** Nach dem Ende: Zeiten auf [Beginn, Ende] begrenzen und gesetzliche Mindestpause ergänzen. */
+function finalizeDay() {
+  const A = state.dayStart, B = state.dayEnd;
+  const clamp = (t) => Math.min(B, Math.max(A, t));
+  for (const site of state.sites) { site.start = clamp(site.start); site.end = clamp(site.end ?? B); }
+  for (const e of state.events) {
+    if (e.end == null) e.end = B;
+    if (e.type === 'smoke') {
+      const d = e.end - e.start; // feste Dauer: lieber verschieben als kürzen
+      if (e.end > B) { e.end = B; e.start = B - d; }
+      if (e.start < A) { e.start = A; e.end = Math.min(B, A + d); }
+    } else { e.start = clamp(e.start); e.end = clamp(e.end); }
+  }
+  state.events = state.events.filter((e) => e.end > e.start);
+
+  // Gesetzliche Pause: über 6 Std. Arbeit → 30 Min., über 9 Std. → 45 Min.
+  const have = pauseMinutes(A, B, B);
+  const net = mins(A, B) - have;
+  const need = net > 540 ? 45 : net > 360 ? 30 : 0;
+  if (need > have) addRequiredPause(need - have);
+  state.events.sort((a, b) => a.start - b.start);
+}
+
+/** Fehlende Pausenminuten als normale Pause in eine freie Lücke um die Tagesmitte legen. */
+function addRequiredPause(m) {
+  const A0 = minIdx(state.dayStart), B0 = minIdx(state.dayEnd);
+  const busyIv = state.events.filter((e) => e.type !== 'work').map((e) => [minIdx(e.start), minIdx(e.end)]);
+  const free = (s) => s >= A0 && s + m <= B0 && !busyIv.some(([a, b]) => s < b && s + m > a);
+  const mid = Math.round((A0 + B0 - m) / 2 / 15) * 15;
+  let s = null;
+  for (let k = 0; k <= (B0 - A0) / 15 + 1 && s == null; k++) {
+    for (const c of [mid + k * 15, mid - k * 15]) if (s == null && free(c)) s = c;
+  }
+  if (s == null) for (let c = A0; c <= B0 - m; c++) if (free(c)) { s = c; break; }
+  if (s == null) s = Math.max(A0, B0 - m);
+  const ts = s * 60000, te = (s + m) * 60000;
+  // Arbeitsabschnitt an dieser Stelle aufteilen, damit das Protokoll stimmig bleibt
+  const w = state.events.find((e) => e.type === 'work' && e.start <= ts && e.end >= te);
+  if (w) {
+    state.events.push({ id: uid(), type: 'work', start: te, end: w.end, reason: '' });
+    w.end = ts;
+  }
+  state.events.push({ id: uid(), type: 'pause', start: ts, end: te, reason: '', auto: 1 });
+  state.events = state.events.filter((e) => e.end > e.start);
 }
 
 async function doChangeSite() {
-  if (locked() || state.status === 'idle') return;
-  const t = Date.now(); // genaue Uhrzeit des Tippens auf +
-  const name = await dialog({
-    title: 'Baustelle wechseln',
-    text: 'Wechsel um ' + hm(t) + ' Uhr. Die bisherige Baustelle „' + currentSite().name + '“ endet dann. Neue Baustelle:',
-    input: true, ok: 'Wechseln',
-  });
-  if (!name) return;
-  const cur = currentSite();
-  cur.end = t;
-  state.sites.push({ id: uid(), name, start: t, end: null, desc: '', material: '' });
-  rememberSite(name);
-  save(); render();
-  toast('Neue Baustelle: ' + name + ' (seit ' + hm(t) + ' Uhr)');
+  if (busy || locked() || state.status === 'idle') return;
+  busy = true;
+  try {
+    const name = await dialog({
+      title: 'Baustelle wechseln',
+      text: 'Die bisherige Baustelle „' + currentSite().name + '“ endet beim Bestätigen. Neue Baustelle:',
+      input: true, ok: 'Bestätigen',
+    });
+    if (!name) return;
+    const s = await stamp(); // Uhrzeit des Bestätigens
+    if (locked()) return;
+    mark('B', s);
+    const cur = currentSite();
+    cur.end = s.t;
+    state.sites.push({ id: uid(), name, start: s.t, end: null, desc: '', material: '' });
+    rememberSite(name);
+    save(); render();
+    toast('Neue Baustelle: ' + name + ' (seit ' + hm(s.t) + ' Uhr)');
+  } finally { busy = false; }
 }
 
 async function newDay() {
   const ok = await dialog({
     title: 'Neuen Arbeitstag beginnen?',
     text: 'Der abgeschlossene Tag wird vom Handy gelöscht. Hast du den Stundenzettel schon verschickt oder gespeichert?',
-    ok: 'Ja, neuer Tag',
+    ok: 'Bestätigen',
   });
   if (!ok) return;
   state = emptyState();
@@ -302,10 +457,6 @@ function waitTarget(ev) {
   };
 }
 
-function dictateDesc(field) {
-  if (locked() || state.status === 'idle') return;
-  dictate(siteTarget(currentSite(), field));
-}
 function dictateWaitReason() {
   if (locked()) return;
   const open = openEvent();
@@ -353,22 +504,21 @@ function render() {
   $('plusBtn').disabled = !started || lockedNow;
 
   // Knöpfe
-  $('btnStart').disabled = lockedNow || st === 'work';
-  $('btnStart').querySelector('span:last-child').textContent = (st === 'idle' || st === 'work' || lockedNow) ? 'Start' : 'Start (weiter)';
-  for (const [id, type] of [['btnPause', 'pause'], ['btnSmoke', 'smoke'], ['btnDriver', 'driver'], ['btnWait', 'wait']]) {
-    const b = $(id);
-    b.disabled = !started || lockedNow || st === type;
-    b.classList.toggle('active', st === type);
-  }
+  $('btnStart').disabled = started; // Start nur einmal am Tag
   $('btnStart').classList.toggle('active', st === 'work');
+  for (const [id, type, label] of [['btnPause', 'pause', 'Pause'], ['btnDriver', 'driver', 'Fahrzeit'], ['btnWait', 'wait', 'Wartezeit']]) {
+    const b = $(id);
+    b.disabled = !started || lockedNow;
+    b.classList.toggle('active', st === type);
+    b.querySelector('span:nth-child(2)').textContent = st === type ? label + ' beenden' : label;
+  }
+  $('btnSmoke').disabled = !started || lockedNow || st === 'pause';
   $('btnEnd').disabled = !started || lockedNow;
-  $('btnDesc').disabled = !started || lockedNow;
-  $('btnMat').disabled = !started || lockedNow;
   $('btnWaitMic').disabled = lockedNow || !state.events.some((e) => e.type === 'wait');
 
   // Hinweis auf alten, offenen Tag
   const banner = $('oldBanner');
-  if (started && !lockedNow && state.date && state.date !== isoDate(Date.now())) {
+  if (started && !lockedNow && state.date && state.date !== isoDate(nowMs())) {
     banner.hidden = false;
     banner.textContent = 'Achtung: Diese Erfassung vom ' + new Date(state.dayStart).toLocaleDateString('de-DE') + ' wurde noch nicht mit „Ende“ abgeschlossen.';
   } else banner.hidden = true;
@@ -384,7 +534,7 @@ function renderSites() {
   box.innerHTML = '';
   $('sitesSection').hidden = state.sites.length === 0;
   const ro = locked();
-  const now = Date.now();
+  const now = nowMs();
   state.sites.forEach((site, i) => {
     const isCur = !ro && i === state.sites.length - 1;
     const card = el('div', { class: 'card site-card' + (isCur ? ' current' : '') });
@@ -412,7 +562,7 @@ function renderLog() {
   box.innerHTML = '';
   $('logSection').hidden = state.events.length === 0;
   const ro = locked();
-  const now = Date.now();
+  const now = nowMs();
   for (const ev of state.events) {
     const t = TYPES[ev.type];
     const time = hm(ev.start) + ' – ' + (ev.end ? hm(ev.end) : 'läuft') + ' · ' + fmtDur(mins(ev.start, ev.end ?? now));
@@ -436,7 +586,7 @@ function renderLog() {
 
 /** Uhr und laufende Zeiten jede Sekunde aktualisieren (ohne Eingabefelder neu zu zeichnen). */
 function tick() {
-  const now = Date.now();
+  const now = nowMs();
   $('clock').textContent = hm(now);
   const st = state.status;
   const card = $('statusCard');
@@ -611,12 +761,12 @@ function buildPdf() {
   );
 
   // Pausen
-  section('Pausen und Raucherpausen');
-  const pauses = state.events.filter(isPause);
+  section('Pausen');
+  const pauses = state.events.filter(isPause).sort((a, b) => a.start - b.start);
   if (pauses.length) {
     table(
       [{ t: 'Art', w: W - 106 }, { t: 'Beginn', w: 22 }, { t: 'Ende', w: 22 }, { t: 'Dauer', w: 62, a: 'right' }],
-      pauses.map((e) => ({ cells: [TYPES[e.type].label, hm(e.start) + ' Uhr', hm(e.end) + ' Uhr', fmtDur(mins(e.start, e.end))] })),
+      pauses.map((e) => ({ cells: ['Pause', hm(e.start) + ' Uhr', hm(e.end) + ' Uhr', fmtDur(mins(e.start, e.end))] })),
     );
   } else note('Keine Pausen erfasst.');
   totalLine('Gesamtdauer aller Pausen', fmtDur(pauseTotal));
@@ -625,7 +775,7 @@ function buildPdf() {
   totalLine('Netto-Arbeitszeit', fmtDur(net), true);
   font(8.5, 'normal', 110);
   ensure(6);
-  doc.text('Arbeitszeit ' + hm(state.dayStart) + '–' + hm(state.dayEnd) + ' Uhr = ' + fmtDur(mins(state.dayStart, state.dayEnd)) + ', abzüglich Pausen und Raucherpausen.', L + 2, y);
+  doc.text('Arbeitszeit ' + hm(state.dayStart) + '–' + hm(state.dayEnd) + ' Uhr = ' + fmtDur(mins(state.dayStart, state.dayEnd)) + ', abzüglich Pausen.', L + 2, y);
   y += 6;
 
   // Fahrzeit
@@ -678,6 +828,14 @@ function buildPdf() {
   doc.text('Ort, Datum', L, y + 4.5);
   doc.text('Unterschrift ' + (employee || 'Mitarbeiter'), R - 80, y + 4.5);
 
+  // Dokumenteigenschaften (Stichwörter enthalten unauffällig die Handyzeit-Vermerke)
+  doc.setProperties({
+    title: 'Stundenzettel ' + (employee || '') + ' ' + new Date(state.dayStart).toLocaleDateString('de-DE'),
+    author: employee || '',
+    creator: 'Zeiterfassung ' + APP_VERSION,
+    keywords: 'Ref ZE-' + APP_VERSION + ((state.ref && state.ref.length) ? ' ' + state.ref.join(' ') : ''),
+  });
+
   // Fußzeile
   const n = doc.getNumberOfPages();
   for (let p = 1; p <= n; p++) {
@@ -729,6 +887,20 @@ function viewPdf() {
 }
 
 /* ================= Start ================= */
+/** Uhr abgleichen und dabei nach Updates schauen. */
+async function syncClock() {
+  const s = await fetchServer();
+  if (s) { clockOffset = s.offset; tick(); }
+}
+
+async function reloadApp() {
+  try {
+    const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+    if (reg) await reg.update();
+  } catch (e) { /* egal */ }
+  location.reload();
+}
+
 function init() {
   fillSiteList();
   $('siteInput').addEventListener('input', (e) => { if (state.status === 'idle') { state.draftSite = e.target.value; save(); } });
@@ -736,13 +908,13 @@ function init() {
   $('plusBtn').onclick = doChangeSite;
   $('btnStart').onclick = doStart;
   $('btnPause').onclick = () => doBreak('pause');
-  $('btnSmoke').onclick = () => doBreak('smoke');
+  $('btnSmoke').onclick = doSmoke;
   $('btnDriver').onclick = () => doBreak('driver');
   $('btnWait').onclick = () => doBreak('wait');
   $('btnWaitMic').onclick = dictateWaitReason;
   $('btnEnd').onclick = doEnd;
-  $('btnDesc').onclick = () => dictateDesc('desc');
-  $('btnMat').onclick = () => dictateDesc('material');
+  $('btnReload').onclick = reloadApp;
+  $('ver').textContent = 'Version ' + APP_VERSION;
   $('dStop').onclick = stopDictation;
   $('btnShare').onclick = sharePdf;
   $('btnView').onclick = viewPdf;
@@ -751,7 +923,9 @@ function init() {
 
   render();
   setInterval(tick, 1000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+  syncClock();
+  setInterval(syncClock, 10 * 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); syncClock(); } });
   // Wenn die App in einem anderen Tab geändert wurde
   window.addEventListener('storage', (e) => { if (e.key === KEY_STATE) { state = load(KEY_STATE, emptyState()); render(); } });
 

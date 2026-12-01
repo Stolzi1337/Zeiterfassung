@@ -69,6 +69,8 @@ main { max-width: 640px; margin: 0 auto; padding: 12px 16px 24px; }
   background: var(--green); color: #fff; font-size: 32px; font-weight: 700; line-height: 1;
 }
 .plus:disabled { background: #b9beba; }
+.banner.update { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #e3f1e8; border-color: var(--green); font-weight: 600; }
+.banner.update button { flex: none; min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--green); color: #fff; font-weight: 700; }
 .shake { animation: shake .35s; border-color: var(--end) !important; }
 @keyframes shake { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
 

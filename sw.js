@@ -1,5 +1,5 @@
 // Offline-Speicher für die App-Dateien (keine Nutzerdaten).
-const CACHE = 'zeiterfassung-v2';
+const CACHE = 'zeiterfassung-v3';
 const FILES = [
   './', 'index.html', 'style.css', 'app.js', 'jspdf.umd.min.js', 'manifest.webmanifest',
   'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'logo.jpg',
@@ -17,14 +17,20 @@ self.addEventListener('activate', (e) => {
   );
 });
 
-// Erst Netz (damit Updates ankommen), bei Offline aus dem Speicher.
+// Erst Netz (immer frisch beim Server nachfragen, damit Updates sofort ankommen),
+// bei Offline aus dem Speicher.
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  // version.json liefert Uhrzeit und Versionsnummer – nie aus dem Speicher beantworten
+  if (url.pathname.endsWith('/version.json')) return;
   e.respondWith(
-    fetch(e.request)
+    fetch(new Request(e.request, { cache: 'no-cache' }))
       .then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put(e.request, copy));
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put(e.request, copy));
+        }
         return res;
       })
       .catch(() => caches.match(e.request, { ignoreSearch: true })),
