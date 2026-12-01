@@ -1,7 +1,7 @@
 'use strict';
 
 /* ================= Version ================= */
-const APP_VERSION = '2.0.6';
+const APP_VERSION = '2.0.7';
 
 /* ================= Speicher ================= */
 const KEY_STATE = 'zeit.state.v1';
@@ -577,8 +577,8 @@ function renderLog() {
   const now = nowMs();
   for (const ev of state.events) {
     const t = TYPES[ev.type];
-    // Nur die Dauer, keine Uhrzeiten; bei der Raucherpause gar nichts
-    const time = ev.type === 'smoke' ? '' : fmtDur(mins(ev.start, ev.end ?? now));
+    // Nur die Dauer, keine Uhrzeiten; bei der Raucherpause nur „gebucht“
+    const time = ev.type === 'smoke' ? 'gebucht' : fmtDur(mins(ev.start, ev.end ?? now));
     const row = el('div', { class: 'entry' },
       el('div', { class: 'entry-main' },
         el('span', { class: 'entry-type' }, el('span', { class: 'dot', style: 'background:' + t.color }), t.label),
