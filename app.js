@@ -1,7 +1,7 @@
 'use strict';
 
 /* ================= Version ================= */
-const APP_VERSION = '2.0.5';
+const APP_VERSION = '2.0.6';
 
 /* ================= Speicher ================= */
 const KEY_STATE = 'zeit.state.v1';
@@ -577,9 +577,8 @@ function renderLog() {
   const now = nowMs();
   for (const ev of state.events) {
     const t = TYPES[ev.type];
-    // Raucherpause: nur die Uhrzeit der Buchung, keine Dauer und kein Ende
-    const time = ev.type === 'smoke' ? hm(ev.start) + ' Uhr'
-      : hm(ev.start) + ' – ' + (ev.end ? hm(ev.end) : 'läuft') + ' · ' + fmtDur(mins(ev.start, ev.end ?? now));
+    // Nur die Dauer, keine Uhrzeiten; bei der Raucherpause gar nichts
+    const time = ev.type === 'smoke' ? '' : fmtDur(mins(ev.start, ev.end ?? now));
     const row = el('div', { class: 'entry' },
       el('div', { class: 'entry-main' },
         el('span', { class: 'entry-type' }, el('span', { class: 'dot', style: 'background:' + t.color }), t.label),
@@ -612,7 +611,7 @@ function tick() {
   $('statusNet').textContent = '';
   if (open) {
     const span = document.querySelector('[data-ev="' + open.id + '"]');
-    if (span) span.textContent = hm(open.start) + ' – läuft · ' + fmtDur(mins(open.start, now));
+    if (span) span.textContent = fmtDur(mins(open.start, now));
   }
 }
 
