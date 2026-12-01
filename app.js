@@ -1,7 +1,7 @@
 'use strict';
 
 /* ================= Version ================= */
-const APP_VERSION = '2.0.4';
+const APP_VERSION = '2.0.5';
 
 /* ================= Speicher ================= */
 const KEY_STATE = 'zeit.state.v1';
@@ -552,7 +552,7 @@ function renderSites() {
     const card = el('div', { class: 'card site-card' + (isCur ? ' current' : '') });
     card.append(el('h3', null, site.name, isCur ? el('span', { class: 'tag' }, 'aktuell') : null));
     card.append(el('div', { class: 'when' },
-      hm(site.start) + ' – ' + (site.end ? hm(site.end) : 'läuft') + ' Uhr · Arbeitszeit ' + fmtDur(siteMinutes(site, now))));
+      'Bruttoarbeitszeit ' + fmtDur(mins(site.start, site.end ?? now)))); // ohne Abzug von Pausen
     for (const field of ['desc', 'material']) {
       const label = field === 'desc' ? 'Beschreibung der Tätigkeit' : 'Verwendetes Material';
       const ta = el('textarea', {
