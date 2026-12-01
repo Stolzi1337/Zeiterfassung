@@ -1,7 +1,7 @@
 'use strict';
 
 /* ================= Version ================= */
-const APP_VERSION = '2.0.7';
+const APP_VERSION = '2.0.8';
 
 /* ================= Speicher ================= */
 const KEY_STATE = 'zeit.state.v1';
@@ -569,32 +569,28 @@ function renderSites() {
   });
 }
 
+/** Kein Tagesprotokoll mehr – nur noch die Wartezeiten, damit man den Grund eintragen kann. */
 function renderLog() {
   const box = $('log');
   box.innerHTML = '';
-  $('logSection').hidden = state.events.length === 0;
+  const waits = state.events.filter((e) => e.type === 'wait');
+  $('logSection').hidden = waits.length === 0;
   const ro = locked();
-  const now = nowMs();
-  for (const ev of state.events) {
-    const t = TYPES[ev.type];
-    // Nur die Dauer, keine Uhrzeiten; bei der Raucherpause nur „gebucht“
-    const time = ev.type === 'smoke' ? 'gebucht' : fmtDur(mins(ev.start, ev.end ?? now));
+  waits.forEach((ev, i) => {
     const row = el('div', { class: 'entry' },
       el('div', { class: 'entry-main' },
-        el('span', { class: 'entry-type' }, el('span', { class: 'dot', style: 'background:' + t.color }), t.label),
-        el('span', { class: 'entry-time', 'data-ev': ev.id }, time)));
-    if (ev.type === 'wait') {
-      const inp = el('input', {
-        class: 'reason', id: 'r-' + ev.id, readonly: ro, placeholder: ro ? 'kein Grund angegeben' : 'Grund der Wartezeit …',
-        oninput: (e) => { ev.reason = e.target.value; save(); },
-      });
-      inp.value = ev.reason || '';
-      const rr = el('div', { class: 'reason-row' }, inp);
-      if (!ro) rr.append(el('button', { class: 'mic-sm', type: 'button', 'aria-label': 'Grund diktieren', onclick: () => dictate(waitTarget(ev)) }, '🎤'));
-      row.append(rr);
-    }
+        el('span', { class: 'entry-type' }, el('span', { class: 'dot', style: 'background:' + TYPES.wait.color }),
+          'Wartezeit' + (waits.length > 1 ? ' ' + (i + 1) : '') + (ev.end == null ? ' (läuft)' : ''))));
+    const inp = el('input', {
+      class: 'reason', id: 'r-' + ev.id, readonly: ro, placeholder: ro ? 'kein Grund angegeben' : 'Grund der Wartezeit …',
+      oninput: (e) => { ev.reason = e.target.value; save(); },
+    });
+    inp.value = ev.reason || '';
+    const rr = el('div', { class: 'reason-row' }, inp);
+    if (!ro) rr.append(el('button', { class: 'mic-sm', type: 'button', 'aria-label': 'Grund diktieren', onclick: () => dictate(waitTarget(ev)) }, '🎤'));
+    row.append(rr);
     box.append(row);
-  }
+  });
 }
 
 /** Uhr und laufende Zeiten jede Sekunde aktualisieren (ohne Eingabefelder neu zu zeichnen). */
@@ -609,10 +605,6 @@ function tick() {
   // Statuskarte zeigt nur, was gerade läuft – keine Zeiten
   $('statusDetail').textContent = st === 'idle' ? 'Baustelle eingeben und auf Start tippen.' : '';
   $('statusNet').textContent = '';
-  if (open) {
-    const span = document.querySelector('[data-ev="' + open.id + '"]');
-    if (span) span.textContent = fmtDur(mins(open.start, now));
-  }
 }
 
 /* ================= Dialog & Toast ================= */
