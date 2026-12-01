@@ -1,8 +1,8 @@
 // Offline-Speicher für die App-Dateien (keine Nutzerdaten).
-const CACHE = 'zeiterfassung-v3';
+const CACHE = 'zeiterfassung-v4';
 const FILES = [
   './', 'index.html', 'style.css', 'app.js', 'jspdf.umd.min.js', 'manifest.webmanifest',
-  'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'logo.jpg',
+  'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'logo.jpg', 'logo-mark.png',
 ];
 
 self.addEventListener('install', (e) => {

@@ -1,7 +1,7 @@
 'use strict';
 
 /* ================= Version ================= */
-const APP_VERSION = '2.0.8';
+const APP_VERSION = '2.1.0';
 
 /* ================= Speicher ================= */
 const KEY_STATE = 'zeit.state.v1';
@@ -490,6 +490,17 @@ function el(tag, attrs, ...children) {
   return n;
 }
 
+/** Symbol aus dem SVG-Vorrat in index.html */
+function icon(name) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('class', 'i'); svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(NS, 'use');
+  use.setAttribute('href', '#i-' + name);
+  svg.append(use);
+  return svg;
+}
+
 function fillSiteList() {
   const dl = $('siteList');
   dl.innerHTML = '';
@@ -562,7 +573,7 @@ function renderSites() {
       });
       ta.value = site[field];
       const head = el('div', { class: 'field-head' }, el('label', { for: ta.id }, label));
-      if (!ro) head.append(el('button', { class: 'mic-sm', type: 'button', 'aria-label': label + ' diktieren', onclick: () => dictate(siteTarget(site, field)) }, '🎤'));
+      if (!ro) head.append(el('button', { class: 'mic-sm', type: 'button', 'aria-label': label + ' diktieren', onclick: () => dictate(siteTarget(site, field)) }, icon('mic')));
       card.append(el('div', { class: 'field' }, head, ta));
     }
     box.append(card);
@@ -587,7 +598,7 @@ function renderLog() {
     });
     inp.value = ev.reason || '';
     const rr = el('div', { class: 'reason-row' }, inp);
-    if (!ro) rr.append(el('button', { class: 'mic-sm', type: 'button', 'aria-label': 'Grund diktieren', onclick: () => dictate(waitTarget(ev)) }, '🎤'));
+    if (!ro) rr.append(el('button', { class: 'mic-sm', type: 'button', 'aria-label': 'Grund diktieren', onclick: () => dictate(waitTarget(ev)) }, icon('mic')));
     row.append(rr);
     box.append(row);
   });
