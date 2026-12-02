@@ -1,7 +1,7 @@
 'use strict';
 
 /* ================= Version ================= */
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.3.0';
 
 /* ================= Speicher ================= */
 const KEY_STATE = 'zeit.state.v1';
@@ -252,7 +252,7 @@ function doEnd() {
     state.dayEnd = end;
     finalizeDay();
     state.status = 'ended';
-    setTimeout(() => $('doneCard').scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+    setTimeout(() => { ensureStz(); $('doneCard').scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
   }, true);
 }
 
@@ -664,241 +664,75 @@ function toast(msg) {
   toastTimer = setTimeout(() => { t.hidden = true; }, 3500);
 }
 
-/* ================= PDF ================= */
-// Firmenlogo für den Stundenzettel (unverändert, nur skaliert)
-let logoData = null;
-fetch('logo.jpg')
-  .then((r) => (r.ok ? r.blob() : null))
-  .then((b) => {
-    if (!b) return;
-    const fr = new FileReader();
-    fr.onload = () => { logoData = fr.result; };
-    fr.readAsDataURL(b);
-  })
-  .catch(() => {});
+/* ================= Verschlüsselter Stundenzettel (.stz) ================= */
+// Öffentlicher Schlüssel des Chefs: damit kann nur verschlüsselt werden.
+// Entschlüsseln geht nur mit dem geheimen Schlüssel im Stundenzettel-Umwandler auf dem PC.
+const PUB_KEY = 'stzpub1.MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA3Co/nO8Q9cIDgfBAvpOhEmb6YjoOv2xgB0uUVk63363iPbU5TWr7zLFk/MKlhjBmus6SQLlk8/9pLj3UZ0ZOe7J1rbp4pkJ3gKX16GlrI9C+EKWM0JHifQb7LarBdD8ndb3LQIPiH4SzDOJNiKKeQO4hsxpjJHT3q0rwvizMnP831xWJP0BzJPZjcldvc5GSAB1tixpMRgUPzflgTTREMGV4yKTeMUTGR/+YDI4jO2eKItodjyzUTiinwYDbDimtXZffcJE8vaLJ6z0XVL53HUPgbz8ldoJtR6pK1QgYavgmlAwjDOY+4eHjLvMUVdblohJpctKDBEYI0mGURYxXxpazxh0mmL0WlOcUXaGDoJqVN+mMeNw8A6bK89oSrcOICOpfuWvMlwF6apun8vn2jzKJ+M/WizRrB1RozKwifhZQ7DA8750ioXozaDSkLWHBpdu2TbkbRzyub1fuVNs4ie6B4/UNULW7XZ7XMRW+WzT6dnldN0EsNE50C1UzNKjpAgMBAAE=';
 
-function buildPdf() {
-  const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  const L = 18, R = 192, W = R - L, BOTTOM = 280;
-  let y = 20;
-  const now = state.dayEnd;
+const toB64 = (buf) => { const b = new Uint8Array(buf); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
+const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
-  const ensure = (h) => { if (y + h > BOTTOM) { doc.addPage(); y = 20; } };
-  const font = (size, style, gray) => { doc.setFont('helvetica', style || 'normal'); doc.setFontSize(size); doc.setTextColor(gray ?? 20); };
-  const hline = (yy, gray) => { doc.setDrawColor(gray ?? 200); doc.setLineWidth(0.2); doc.line(L, yy, R, yy); };
-
-  // Kopf: Logo links, Titel und Datum rechts
-  if (logoData) {
-    const lw = 80, lh = lw * 914 / 2576; // Seitenverhältnis des Logos beibehalten
-    doc.addImage(logoData, 'JPEG', L - 2, 10, lw, lh);
-    font(20, 'bold'); doc.text('Stundenzettel', R, 10 + lh / 2 - 1, { align: 'right' });
-    font(10, 'normal', 90); doc.text(fmtDate(state.dayStart), R, 10 + lh / 2 + 6, { align: 'right' });
-    y = 10 + lh + 7;
-  } else {
-    font(20, 'bold'); doc.text('Stundenzettel', L, y);
-    font(10, 'normal', 90); doc.text(fmtDate(state.dayStart), R, y, { align: 'right' });
-    y += 9;
-  }
-  font(11, 'normal', 90); doc.text('Mitarbeiter:', L, y);
-  font(11, 'bold'); doc.text(employee || '—', L + 24, y);
-  y += 6;
-  font(11, 'normal', 90); doc.text('Datum:', L, y);
-  font(11, 'bold'); doc.text(new Date(state.dayStart).toLocaleDateString('de-DE'), L + 24, y);
-  y += 5;
-  doc.setDrawColor(31, 111, 67); doc.setLineWidth(0.8); doc.line(L, y, R, y);
-  y += 8;
-
-  // Übersicht
-  const pauseTotal = pauseMinutes(state.dayStart, state.dayEnd, now);
-  const net = netMinutes(now);
-  const boxes = [
-    ['Arbeitsbeginn', hm(state.dayStart) + ' Uhr'],
-    ['Arbeitsende', hm(state.dayEnd) + ' Uhr'],
-    ['Pausen gesamt', fmtDur(pauseTotal)],
-    ['Netto-Arbeitszeit', fmtDur(net)],
-  ];
-  const bw = W / 4;
-  doc.setFillColor(243, 245, 242); doc.rect(L, y - 5, W, 15, 'F');
-  boxes.forEach(([k, v], i) => {
-    const x = L + i * bw + 3;
-    font(8, 'normal', 100); doc.text(k.toUpperCase(), x, y);
-    font(12, 'bold', i === 3 ? 0 : 20); doc.text(v, x, y + 6.5);
-  });
-  y += 18;
-
-  const section = (title) => {
-    ensure(18);
-    y += 1;
-    font(12, 'bold', 20); doc.text(title, L, y);
-    y += 2.5; hline(y, 120); y += 5;
-  };
-  /** cols: [{t: Titel, w: Breite in mm, a: 'right'?}] */
-  const table = (cols, rows, opts) => {
-    opts = opts || {};
-    const lh = 4.6;
-    const head = () => {
-      font(8.5, 'bold', 90);
-      let x = L;
-      for (const c of cols) { doc.text(c.t, c.a === 'right' ? x + c.w - 2 : x + 2, y, { align: c.a === 'right' ? 'right' : 'left' }); x += c.w; }
-      y += 2; hline(y, 170); y += 4.5;
-    };
-    head();
-    for (const row of rows) {
-      font(10, row.bold ? 'bold' : 'normal', 20);
-      const cells = row.cells.map((v, i) => doc.splitTextToSize(String(v ?? ''), cols[i].w - 4));
-      const lines = Math.max(...cells.map((c) => c.length));
-      const h = lines * lh;
-      if (y + h > BOTTOM) { doc.addPage(); y = 20; head(); font(10, row.bold ? 'bold' : 'normal', 20); }
-      let x = L;
-      cells.forEach((c, i) => {
-        const col = cols[i];
-        doc.text(c, col.a === 'right' ? x + col.w - 2 : x + 2, y, { align: col.a === 'right' ? 'right' : 'left', lineHeightFactor: 1.3 });
-        x += col.w;
-      });
-      y += h - lh + 2; hline(y, 225); y += 4.5;
-    }
-  };
-  const note = (txt) => { ensure(8); font(10, 'italic', 120); doc.text(txt, L + 2, y); y += 7; };
-  const totalLine = (label, value, strong) => {
-    ensure(8);
-    font(strong ? 11 : 10, 'bold', 20);
-    doc.text(label, L + 2, y);
-    doc.text(value, R - 2, y, { align: 'right' });
-    y += strong ? 7 : 6;
-  };
-
-  // Baustellen
-  section('Baustellen');
-  table(
-    [{ t: 'Baustelle', w: W - 84 }, { t: 'von', w: 22 }, { t: 'bis', w: 22 }, { t: 'Arbeitszeit', w: 40, a: 'right' }],
-    state.sites.map((s) => ({ cells: [s.name, hm(s.start) + ' Uhr', hm(s.end) + ' Uhr', fmtDur(siteMinutes(s, now))] })),
-  );
-
-  // Pausen
-  section('Pausen');
-  const pauses = state.events.filter(isPause).sort((a, b) => a.start - b.start);
-  if (pauses.length) {
-    table(
-      [{ t: 'Art', w: W - 106 }, { t: 'Beginn', w: 22 }, { t: 'Ende', w: 22 }, { t: 'Dauer', w: 62, a: 'right' }],
-      pauses.map((e) => ({ cells: ['Pause', hm(e.start) + ' Uhr', hm(e.end) + ' Uhr', fmtDur(mins(e.start, e.end))] })),
-    );
-  } else note('Keine Pausen erfasst.');
-  totalLine('Gesamtdauer aller Pausen', fmtDur(pauseTotal));
-  ensure(10);
-  doc.setFillColor(231, 241, 235); doc.rect(L, y - 5, W, 8, 'F');
-  totalLine('Netto-Arbeitszeit', fmtDur(net), true);
-  font(8.5, 'normal', 110);
-  ensure(6);
-  doc.text('Arbeitszeit ' + hm(state.dayStart) + '–' + hm(state.dayEnd) + ' Uhr = ' + fmtDur(mins(state.dayStart, state.dayEnd)) + ', abzüglich Pausen.', L + 2, y);
-  y += 6;
-
-  // Fahrzeit
-  section('Fahrzeiten (nur zur Info)');
-  const drives = state.events.filter((e) => e.type === 'driver');
-  if (drives.length) {
-    table(
-      [{ t: 'Beginn', w: 30 }, { t: 'Ende', w: 30 }, { t: 'Dauer', w: W - 60, a: 'right' }],
-      drives.map((e) => ({ cells: [hm(e.start) + ' Uhr', hm(e.end) + ' Uhr', fmtDur(mins(e.start, e.end))] })),
-    );
-  } else note('Keine Fahrzeiten erfasst.');
-
-  // Wartezeiten
-  section('Wartezeiten (nur zur Info)');
-  const waits = state.events.filter((e) => e.type === 'wait');
-  if (waits.length) {
-    table(
-      [{ t: 'Beginn', w: 22 }, { t: 'Ende', w: 22 }, { t: 'Dauer', w: 24 }, { t: 'Grund', w: W - 68 }],
-      waits.map((e) => ({ cells: [hm(e.start) + ' Uhr', hm(e.end) + ' Uhr', fmtDur(mins(e.start, e.end)), e.reason || '—'] })),
-    );
-  } else note('Keine Wartezeiten erfasst.');
-
-  // Tätigkeit & Material je Baustelle
-  section('Tätigkeit und Material je Baustelle');
-  const para = (label, txt) => {
-    ensure(12);
-    font(9, 'bold', 90); doc.text(label, L + 2, y); y += 5;
-    font(10, 'normal', 20);
-    const lines = doc.splitTextToSize(txt && txt.trim() ? txt.trim() : '—', W - 4);
-    for (const ln of lines) { ensure(5); doc.text(ln, L + 2, y); y += 4.8; }
-    y += 2;
-  };
-  state.sites.forEach((s, i) => {
-    ensure(24);
-    if (i > 0) { hline(y - 2, 225); y += 3; }
-    font(11, 'bold', 20); doc.text(s.name, L + 2, y);
-    font(9, 'normal', 110); doc.text(hm(s.start) + '–' + hm(s.end) + ' Uhr · ' + fmtDur(siteMinutes(s, now)), R - 2, y, { align: 'right' });
-    y += 6;
-    para('Beschreibung der Tätigkeit', s.desc);
-    para('Verwendetes Material', s.material);
-  });
-
-  // Unterschrift
-  if (y + 12 + 5 > 286) { doc.addPage(); y = 20; }
-  y += 12;
-  doc.setDrawColor(60); doc.setLineWidth(0.3);
-  doc.line(L, y, L + 70, y);
-  doc.line(R - 80, y, R, y);
-  font(8.5, 'normal', 100);
-  doc.text('Ort, Datum', L, y + 4.5);
-  doc.text('Unterschrift ' + (employee || 'Mitarbeiter'), R - 80, y + 4.5);
-
-  // Dokumenteigenschaften (Stichwörter enthalten unauffällig die Handyzeit-Vermerke)
-  doc.setProperties({
-    title: 'Stundenzettel ' + (employee || '') + ' ' + new Date(state.dayStart).toLocaleDateString('de-DE'),
-    author: employee || '',
-    creator: 'Zeiterfassung ' + APP_VERSION,
-    keywords: 'Ref ZE-' + APP_VERSION + ((state.ref && state.ref.length) ? ' ' + state.ref.join(' ') : ''),
-  });
-
-  // Fußzeile
-  const n = doc.getNumberOfPages();
-  for (let p = 1; p <= n; p++) {
-    doc.setPage(p);
-    font(8, 'normal', 140);
-    doc.text('Stundenzettel ' + (employee || '') + ' · ' + new Date(state.dayStart).toLocaleDateString('de-DE'), L, 290);
-    doc.text('Seite ' + p + ' von ' + n, R, 290, { align: 'right' });
-  }
-  return doc;
+/** Tagesdaten verschlüsseln: zufälliger AES-Schlüssel für die Daten, dieser wiederum mit RSA (öffentlicher Schlüssel). */
+async function encryptDay() {
+  const plain = { ...state }; delete plain.stz;
+  const payload = { v: 1, app: APP_VERSION, created: nowMs(), employee, state: plain };
+  const spki = fromB64(PUB_KEY.replace(/^stzpub1\./, ''));
+  const pub = await crypto.subtle.importKey('spki', spki, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
+  const kid = [...new Uint8Array(await crypto.subtle.digest('SHA-256', spki)).slice(0, 8)].map((x) => x.toString(16).padStart(2, '0')).join('');
+  const raw = crypto.getRandomValues(new Uint8Array(32)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const aes = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt']);
+  const d = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aes, new TextEncoder().encode(JSON.stringify(payload)));
+  const k = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pub, raw);
+  return JSON.stringify({ typ: 'stz', v: 1, kid, k: toB64(k), iv: toB64(iv), d: toB64(d) });
 }
 
-function pdfName() {
+/** Verschlüsselte Datei einmal erzeugen und aufbewahren (bleibt danach unverändert). */
+async function ensureStz() {
+  if (!locked()) return null;
+  if (!state.stz) {
+    if (!window.crypto || !crypto.subtle) { toast('Verschlüsselung wird von diesem Browser nicht unterstützt.'); return null; }
+    try { state.stz = await encryptDay(); save(); } catch (e) { console.error(e); toast('Stundenzettel konnte nicht erstellt werden.'); return null; }
+  }
+  return state.stz;
+}
+
+function stzBase() {
   const n = (employee || 'Mitarbeiter').replace(/[^\wäöüÄÖÜß-]+/g, '_');
-  return 'Stundenzettel_' + n + '_' + state.date + '.pdf';
+  return 'Stundenzettel_' + n + '_' + state.date;
 }
 
-async function sharePdf() {
-  if (!locked()) return;
-  let blob;
-  try { blob = buildPdf().output('blob'); } catch (e) { toast('PDF konnte nicht erstellt werden.'); console.error(e); return; }
-  const file = new File([blob], pdfName(), { type: 'application/pdf' });
+async function shareStz() {
+  const text = await ensureStz();
+  if (!text) return;
   const datum = new Date(state.dayStart).toLocaleDateString('de-DE');
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+  // Nicht jedes Handy teilt unbekannte Dateitypen – dann als .stz.txt
+  const candidates = [
+    new File([text], stzBase() + '.stz', { type: 'application/octet-stream' }),
+    new File([text], stzBase() + '.stz.txt', { type: 'text/plain' }),
+  ];
+  const file = navigator.canShare ? candidates.find((f) => { try { return navigator.canShare({ files: [f] }); } catch (e) { return false; } }) : null;
+  if (file) {
     try {
       await navigator.share({ files: [file], title: 'Stundenzettel ' + datum, text: 'Anbei mein Stundenzettel vom ' + datum + '.\n\n' + employee });
     } catch (e) {
-      if (e.name !== 'AbortError') toast('Teilen hat nicht geklappt. Bitte „PDF ansehen / speichern“ verwenden.');
+      if (e.name !== 'AbortError') toast('Teilen hat nicht geklappt. Bitte „Datei speichern“ verwenden.');
     }
   } else {
-    downloadBlob(blob);
-    toast('Teilen wird hier nicht unterstützt – das PDF wurde stattdessen gespeichert.');
+    downloadBlob(new Blob([text], { type: 'application/octet-stream' }), stzBase() + '.stz');
+    toast('Teilen wird hier nicht unterstützt – die Datei wurde gespeichert.');
   }
 }
 
-function downloadBlob(blob) {
-  const url = URL.createObjectURL(blob);
-  const a = el('a', { href: url, download: pdfName() });
-  document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+async function saveStz() {
+  const text = await ensureStz();
+  if (text) downloadBlob(new Blob([text], { type: 'application/octet-stream' }), stzBase() + '.stz');
 }
 
-function viewPdf() {
-  if (!locked()) return;
-  const blob = buildPdf().output('blob');
+function downloadBlob(blob, name) {
   const url = URL.createObjectURL(blob);
-  const w = window.open(url, '_blank');
-  if (!w) downloadBlob(blob);
-  setTimeout(() => URL.revokeObjectURL(url), 120000);
+  const a = el('a', { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 /* ================= Start ================= */
@@ -931,8 +765,8 @@ function init() {
   $('btnReload').onclick = reloadApp;
   $('ver').textContent = 'Version ' + APP_VERSION;
   $('dStop').onclick = stopDictation;
-  $('btnShare').onclick = sharePdf;
-  $('btnView').onclick = viewPdf;
+  $('btnShare').onclick = shareStz;
+  $('btnView').onclick = saveStz;
   $('btnNewDay').onclick = newDay;
   $('btnName').onclick = () => askName(true);
 
